@@ -1,0 +1,166 @@
+version: "3"
+
+vars:
+  TIMEZONE: Asia/Tokyo
+  TIMESTAMP: "2024-12-10T14:19:57+09:00"
+  GIT_TIMESTAMP: '{{ dateInZone "20060102" (mustToDate "2006-01-02T15:04:05-07:00" .TIMESTAMP) .TIMEZONE }}'
+  GIT_VERSION: 2484a24
+  BUF_VERSION: "1.7.0"
+  BIN: '{{ clean (print .PWD "/bin") }}'
+  PWD:
+    sh: pwd
+
+tasks:
+  default:
+    cmds:
+      - echo '{{ .USAGE }}'
+    vars:
+      USAGE: |-
+        Usage:
+          task [job]
+
+        Available Jobs:
+          build                               Build protos
+          install                             Install protoc plugins to project ./bin directory
+          deps-update                         Update deps and generate go files
+    silent: true
+
+  install:
+    cmds:
+      - task: install-buf
+      - task: install-plugins
+
+# 安装protoc二进制
+  install-buf:
+    cmds:
+      - echo install buf for {{.OS}}-{{.ARCH}}
+      - mkdir -p {{.BIN}}
+      - rm -rf {{.BIN}}/buf
+      - >
+        curl -sSL "https://github.com/bufbuild/buf/releases/download/v{{.BUF_VERSION}}/buf-{{.OS}}-{{.ARCH}}"
+        -o "{{.BIN}}/buf"
+      - chmod +x "{{.BIN}}/buf"
+      - echo -n '{{.PROTOC}}' > ./bin/protoc
+      - chmod +x ./bin/protoc
+    generates:
+      - ./bin/buf
+      - ./bin/protoc
+    sources:
+      - ./Taskfile.yaml
+    vars:
+      ARCH: '{{ ARCH | replace "amd64" "x86_64" }}'
+      OS: "{{ OS | title}}"
+      PROTOC: |
+        #!/bin/sh
+        exec ./buf protoc "$@"
+
+# 安装 protoc 插件
+  install-plugins:
+    cmds:
+      - echo installing protoc plugins into $GOBIN
+      - go install github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-grpc-gateway@v2.26.3
+      - go install github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2@v2.26.3
+      - go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.5
+      - go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
+      - go install github.com/envoyproxy/protoc-gen-validate@v1.2.1
+    env:
+      GOBIN: "{{ .BIN }}"
+    generates:
+      - ./bin/protoc-*
+    sources:
+      - ./tools.go
+      - ./go.mod
+
+  build:
+    cmds:
+      - echo start building proto...
+      - task: clean-swagger
+      - task: create-swagger-dirs
+        vars:
+          MIXERS: "{{ .SWAGGER_MIXERS }}"
+      - echo start building local...
+      - ./bin/buf generate --template buf.gen.local.yaml {{.MIXER_FLAGS}}
+      - echo start building gateway...
+      - ./bin/buf generate --template buf.gen.gw.yaml {{.SWAGGER_MIXER_FLAGS}}
+      - task: update-swagger-index
+    vars:
+      API_VERSION: "1.0.{{ .GIT_TIMESTAMP }}#{{ .GIT_VERSION }}"
+      MIXERS:
+        sh: find proto -type f -name "*.proto"
+      SWAGGER_MIXERS:
+        sh: find proto -type f -name "*.proto"
+      MIXER_FLAGS: '--path {{ .MIXERS | splitList "\n" | join " --path "}}'
+      SWAGGER_MIXER_FLAGS: '--path {{ .SWAGGER_MIXERS | splitList "\n" | join " --path "}}'
+    sources:
+#      - ./buf.*
+      - ./bin/*
+      - ./proto/*.proto
+      - ./Taskfile.yml
+    generates:
+      - ./proto/*.pb.go
+      - ./proto/*.pb.gw.go
+      - ./proto/*.pb.validate.go
+      - ./docs/*.swagger.json
+
+
+  update-swagger-index:
+    dir: docs/openapi
+    shell: bash
+    cmds:
+      - |
+        bash -c '
+        urls_block="urls: ["
+        while read -r file; do
+          api_name=$(basename "$file" .swagger.json)
+          urls_block="${urls_block}
+          { url: \"${file}\", name: \"${api_name} API\" },"
+                done < <(find . -type f -name "*.swagger.json" | sort)
+          urls_block="${urls_block}
+        ],"
+        echo "$urls_block" > urls_block.txt
+        sed -i "" "/urls: \\[/,/],/{
+          /urls: \\[/!{/],/!d;}
+          /urls: \\[/r urls_block.txt
+          d
+        }" index.html
+        rm -f urls_block.txt
+        '
+    silent: true
+
+  create-swagger-dirs:
+    cmds:
+      - |-
+        {{- range $mixer := ( print .MIXERS | splitList "\n" ) }}
+        {{- $dir := print ($mixer | osDir | replace "proto" "docs/openapi/proto") }}
+        mkdir -p {{ $dir }}
+        {{- end }}
+    silent: true
+
+  clean:
+    cmds:
+      - task: clean-proto
+      - task: clean-swagger
+      - task: clean-ts
+
+  clean-proto:
+    cmds:
+      - find proto -name "*.pb.go" -delete -o -name "*.pb.gw.go" -delete -o -name "*pb.validate.go" -delete
+      - find proto -type d -empty -delete
+    status:
+      - "! test -d proto"
+
+
+  clean-swagger:
+    cmds:
+      - find docs/openapi -name "*.swagger.json" -delete
+      - find docs -type d -empty -delete
+    status:
+      - "! test -d docs/openapi"
+
+  clean-ts:
+    cmds:
+      - find docs/ts -name "*.pb.ts" -delete
+      - find docs -type d -empty -delete
+    status:
+      - "! test -d docs/ts"
+

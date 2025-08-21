@@ -1,0 +1,10 @@
+# SuperUserName     string `json:"super_user_name"`
+#	SuperUserPassword string `json:"super_user_password"`
+#	AdminPort         int    `json:"admin_port"`
+#	WebdavPort        int    `json:"webdav_port"`
+#	EnableWebShell    bool   `json:"enable_web_shell"`
+
+super_user_name: "admin123"
+super_user_password: "password321"
+admin_port: 80801
+webdav_port: 80811

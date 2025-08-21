@@ -1,0 +1,9 @@
+dist
+.build
+.DS_Store
+bin
+.task
+.idea
+
+# bin
+august_mizuki

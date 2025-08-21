@@ -1,0 +1,18 @@
+version: v1
+plugins:
+  - name: go
+    out: proto
+    path: bin/protoc-gen-go
+    opt:
+      - paths=source_relative
+  - name: go-grpc
+    out: proto
+    path: bin/protoc-gen-go-grpc
+    opt:
+      - paths=source_relative
+  - name: validate
+    out: proto
+    path: bin/protoc-gen-validate
+    opt:
+      - paths=source_relative
+      - lang=go
